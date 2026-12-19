@@ -228,23 +228,9 @@ public class AddRemoveReassortment extends DivertSegmentOperator {
         for (int i = 0; i < networkEdges.size(); i++) {
             NetworkEdge edge = networkEdges.get(i);
             if (!edge.isRootEdge() && edge.childNode.isReassortment()
-                    && edge.parentNode.isCoalescence() && edge.hasSegments.cardinality() >= 1) {
-
-                NetworkEdge potentialSourceEdge = getSpouseEdge(edge);
-                NetworkEdge trueDestEdge = getSisterEdge(edge);
-
-                // Check if destEdge is reachable from sourceEdge via delta traversal
-                List<NetworkEdge> reachableEdges = new ArrayList<>();
-                int dist = edgeDistanceInput.get();
-        			getTargetEdgesUp(potentialSourceEdge, reachableEdges, dist, edge.childNode.getHeight());
-
-                boolean isReachable = reachableEdges.contains(trueDestEdge);
-                if (!isReachable && !trueDestEdge.isRootEdge()) {
-                    isReachable = reachableEdges.contains(trueDestEdge.parentNode.getParentEdges().get(0));
-                }
-                if (isReachable) {
-                    removableEdges.add(i);
-                }
+					&& edge.parentNode.isCoalescence() && edge.hasSegments.cardinality() >= 1
+					&& isLocallyRemovable(edge, edgeDistanceInput.get())) {
+				removableEdges.add(i);
             }
         }
         
@@ -263,23 +249,9 @@ public class AddRemoveReassortment extends DivertSegmentOperator {
         for (int i = 0; i < networkEdges.size(); i++) {
             NetworkEdge edge = networkEdges.get(i);
             if (!edge.isRootEdge() && edge.childNode.isReassortment()
-                    && edge.parentNode.isCoalescence() && edge.hasSegments.cardinality() >= 1) {
-
-                NetworkEdge potentialSourceEdge = getSpouseEdge(edge);
-                NetworkEdge trueDestEdge = getSisterEdge(edge);
-
-                // 2. Check if destEdge is reachable from sourceEdge via delta traversal
-                List<NetworkEdge> reachableEdges = new ArrayList<>();
-                int dist = edgeDistanceInput.get();
-        			getTargetEdgesUp(potentialSourceEdge, reachableEdges, dist, edge.childNode.getHeight());
-
-                boolean isReachable = reachableEdges.contains(trueDestEdge);
-                if (!isReachable && !trueDestEdge.isRootEdge()) {
-                    isReachable = reachableEdges.contains(trueDestEdge.parentNode.getParentEdges().get(0));
-                }
-                if (isReachable) {
-                    removableEdges.add(i);
-                }
+					&& edge.parentNode.isCoalescence() && edge.hasSegments.cardinality() >= 1
+					&& isLocallyRemovable(edge, edgeDistanceInput.get())) {
+				removableEdges.add(i);
             }
         }
 
@@ -386,7 +358,7 @@ public class AddRemoveReassortment extends DivertSegmentOperator {
 	}
 
 
-	double addReassortmentEdge(NetworkEdge sourceEdge, double sourceTime, NetworkEdge destEdge, double destTime) {
+	protected double addReassortmentEdge(NetworkEdge sourceEdge, double sourceTime, NetworkEdge destEdge, double destTime) {
 
 		double logHR = 0.0;
 
@@ -450,7 +422,7 @@ public class AddRemoveReassortment extends DivertSegmentOperator {
 		return logHR;
 	}
 	
-	double removeReassortmentEdge(NetworkEdge edgeToRemove) {
+	protected double removeReassortmentEdge(NetworkEdge edgeToRemove) {
 		double logHR = 0.0;
 
 		NetworkNode nodeToRemove = edgeToRemove.childNode;

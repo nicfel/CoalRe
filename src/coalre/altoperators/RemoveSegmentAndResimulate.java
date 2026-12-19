@@ -1,4 +1,6 @@
-package coalre.operators;
+package coalre.altoperators;
+
+import coalre.operators.DivertSegmentAndResimulate;
 
 import beast.base.evolution.tree.Node;
 import beast.base.util.Randomizer;

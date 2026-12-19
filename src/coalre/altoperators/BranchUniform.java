@@ -1,4 +1,6 @@
-package coalre.operators;
+package coalre.altoperators;
+
+import coalre.operators.DivertSegmentOperator;
 
 import beast.base.core.Input;
 import beast.base.evolution.tree.Node;

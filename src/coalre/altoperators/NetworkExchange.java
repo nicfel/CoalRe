@@ -1,4 +1,6 @@
-package coalre.operators;
+package coalre.altoperators;
+
+import coalre.operators.DivertSegmentOperator;
 
 import java.util.ArrayList;
 import java.util.BitSet;

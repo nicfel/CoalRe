@@ -1,4 +1,4 @@
-<package name="CoalRe" version="3.0.4">
+<package name="CoalRe" version="3.1.4">
   <depends on='BEAST.base' atleast='2.7.2'/>
   <depends on='BEAST.app' atleast='2.7.2'/>
 
@@ -38,26 +38,26 @@
         <provider classname="coalre.network.Network"/>
         <provider classname="coalre.network.SegmentTreeInitializer"/>
         <provider classname="coalre.operators.AddRemoveReassortment"/>
-        <provider classname="coalre.operators.AddRemoveReassortmentCoalescent"/>
-        <provider classname="coalre.operators.AddRemoveReassortmentExponential"/>
-        <provider classname="coalre.operators.BranchUniform"/>
+        <provider classname="coalre.altoperators.AddRemoveReassortmentCoalescent"/>
+        <provider classname="coalre.altoperators.AddRemoveReassortmentExponential"/>
+        <provider classname="coalre.altoperators.BranchUniform"/>
         <provider classname="coalre.operators.DivertSegmentOperator"/>
         <provider classname="coalre.operators.DivertSegmentAndResimulate"/>
-        <provider classname="coalre.operators.RemoveSegmentAndResimulate"/>
+        <provider classname="coalre.altoperators.RemoveSegmentAndResimulate"/>
         <provider classname="coalre.operators.AddRemoveAndResimulate"/>
         <provider classname="coalre.operators.GibbsOperatorAboveSegmentRoots"/>
-        <provider classname="coalre.operators.MultiTipDatesRandomWalker"/>
-        <provider classname="coalre.operators.NetworkExchange"/>
+        <provider classname="coalre.altoperators.MultiTipDatesRandomWalker"/>
+        <provider classname="coalre.altoperators.NetworkExchange"/>
         <provider classname="coalre.operators.NetworkExchangeAndResimulate"/>
         <provider classname="coalre.operators.NetworkScaleOperator"/>
-        <provider classname="coalre.operators.SubNetworkSlide"/>
+        <provider classname="coalre.altoperators.SubNetworkSlide"/>
         <provider classname="coalre.operators.SubNetworkLeap"/>
         <provider classname="coalre.operators.SubNetworkLeapAndResimulate"/>
-        <provider classname="coalre.operators.NetworkSPR"/>
-        <provider classname="coalre.operators.SubTreeSlideOnNetwork"/>
-        <provider classname="coalre.operators.TipReheight"/>
+        <provider classname="coalre.altoperators.NetworkSPR"/>
+        <provider classname="coalre.altoperators.SubTreeSlideOnNetwork"/>
+        <provider classname="coalre.altoperators.TipReheight"/>
         <provider classname="coalre.operators.UniformNetworkNodeHeightOperator"/>
-        <provider classname="coalre.operators.UniformReassortmentReheight"/>
+        <provider classname="coalre.altoperators.UniformReassortmentReheight"/>
         <provider classname="coalre.operators.ChangePredictorOperator"/>
         <provider classname="coalre.operators.EffectSizePredictorOperator"/>        
         <provider classname="coalre.simulator.InitNetworkFromExtendedNewick"/>

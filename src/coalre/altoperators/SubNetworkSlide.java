@@ -1,4 +1,6 @@
-package coalre.operators;
+package coalre.altoperators;
+
+import coalre.operators.DivertSegmentOperator;
 
 import beast.base.core.Description;
 import beast.base.core.Input;
@@ -29,7 +31,7 @@ import java.util.stream.Collectors;
         "If it moves up, it can exceed the root and become a new root. " +
         "If it moves down, it may need to make a choice which branch to " +
         "slide down into.")
-public class SubNetworkSlide_old extends DivertSegmentOperator {
+public class SubNetworkSlide extends DivertSegmentOperator {
 
     final public Input<Double> sizeInput = new Input<>("size", "size of the slide, default 1.0", 1.0);
     final public Input<Boolean> gaussianInput = new Input<>("gaussian", "Gaussian (=true=default) or uniform delta", true);
@@ -39,6 +41,10 @@ public class SubNetworkSlide_old extends DivertSegmentOperator {
     
 	public Input<Boolean> randomlySampleAttachmentEdgeInput = new Input<>("randomlySampleAttachmentEdge",
 			"Randomly sample edge to attach to", true);
+	
+	public Input<Boolean> useEdgeLengthInput = new Input<>("useEdgeLength",
+			"Use edge length to scale the size of the move", false);
+
 
     // shadows size
     double size;
@@ -54,51 +60,39 @@ public class SubNetworkSlide_old extends DivertSegmentOperator {
 
 	@Override
 	public double networkProposal() {
+//		System.out.println(network);
 
 		double logHR = 0.0;
 		
-        logHR = 0.0;
+		List<NetworkEdge> edges = networkEdges.stream()
+				.filter(e -> !e.isRootEdge())
+//				.filter(e -> e.parentNode.isReassortment())
+//				.filter(e -> e.hasSegments.cardinality() >= 1)
+				.collect(Collectors.toList());
 
-		NetworkEdge iEdge = networkEdges.get(Randomizer.nextInt(networkEdges.size()));
-		while (iEdge.isRootEdge())
-			iEdge = networkEdges.get(Randomizer.nextInt(networkEdges.size()));
+		if (edges.isEmpty()) {
+			return Double.NEGATIVE_INFINITY; // no valid edges to slide
+		}
+
+		NetworkEdge iEdge = edges.get(Randomizer.nextInt(edges.size()));
 		
 		NetworkNode iParent = iEdge.parentNode;
 		NetworkNode iChild = iEdge.childNode;
 		
-		double sumEdgeLengths = 0.0;
-		
-		if (!randomlySampleAttachmentEdgeInput.get()) {
-			// compute the total network length, and then sample from that
-			for (NetworkEdge e : networkEdges) {
-				if (!e.isRootEdge())
-					sumEdgeLengths += e.getLength();
-			}
-			double randomEdgeLength = Randomizer.nextDouble() * sumEdgeLengths;
-
-			// pick the source edge as the first edge whose length is greater than the random number
-			double passedLength = 0;
-			for (NetworkEdge edge : networkEdges) {
-				if (!edge.isRootEdge())
-					passedLength += edge.getLength();
-				if (passedLength > randomEdgeLength) {
-					iEdge = edge;
-					break;
-				}
-			}
-			logHR -= Math.log(iEdge.getLength()/sumEdgeLengths);
-			sumEdgeLengths -= iEdge.getLength();
-			iParent = iEdge.parentNode;
-			iChild = iEdge.childNode;					
+		double delta;
+		double logForwardDeltaProb;
+		if (useEdgeLengthInput.get()) {
+	        delta = Math.abs(getDelta(iEdge.getLength()));        
+	        logForwardDeltaProb = getLogDeltaProb(delta, iEdge.getLength());
+		}else {
+			delta = Math.abs(getDelta(1.0));
+			logForwardDeltaProb = getLogDeltaProb(delta, 1.0);
 		}
-
-		
-        final double delta = Math.abs(getDelta());
-//        System.out.println(network.getExtendedNewickVerbose());
         // get all potential reattachment Edges
         Map<NetworkEdge, Double> targetEdges = new HashMap<>();
+        List<NetworkEdge> visited = new ArrayList<>();
         if (!iEdge.isRootEdge() && iParent.isReassortment()) {
-
+        	
         	NetworkEdge iParentEdge = iParent.getParentEdges().get(Randomizer.nextInt(2));            	
        	
     		double maxHeight = iParentEdge.parentNode.getHeight();
@@ -106,13 +100,12 @@ public class SubNetworkSlide_old extends DivertSegmentOperator {
         	
     		
         	// get the other pare
-        	targetEdges.putAll(getTargetEdgesUp(getSpouseEdge(iParentEdge), delta, maxHeight, minHeight));
-        	targetEdges.putAll(getTargetEdgesDown(iEdge, delta, maxHeight, minHeight));  
+        	getTargetEdgesUp(getSpouseEdge(iParentEdge), delta, maxHeight, minHeight, targetEdges, visited);
+        	getTargetEdgesDown(iEdge, delta, maxHeight, minHeight, targetEdges, visited);  
         	
     		// keep the current segments of edge i 
     		final BitSet iParentSegs = (BitSet) iParentEdge.hasSegments.clone();
    	
-
         	// if list is empty return negative infinity
 			if (targetEdges.isEmpty()) {
 				return Double.NEGATIVE_INFINITY; // no valid targets
@@ -130,12 +123,17 @@ public class SubNetworkSlide_old extends DivertSegmentOperator {
 				iParent.setHeight(targetEdges.get(jEdge));
 			}else {			
 
-	            // check that jEdge has all segments in iSegs
-				for (int i = 0; i < iParentSegs.length(); i++) {
-					if (iParentSegs.get(i) && !jEdge.hasSegments.get(i)) {
-						return Double.NEGATIVE_INFINITY; // cannot move segments that are not present in jEdge
-					}
-				}	
+				// check if the move is up or down
+				boolean down = false;
+				if (targetEdges.get(jEdge) < iParentEdge.parentNode.getHeight()) {
+		            // check that jEdge has all segments in iSegs
+					for (int i = 0; i < iParentSegs.length(); i++) {
+						if (iParentSegs.get(i) && !jEdge.hasSegments.get(i)) {
+							return Double.NEGATIVE_INFINITY; // cannot move segments that are not present in jEdge
+						}
+					}	
+					down = true;
+				}
 				
 				// remove iParentEdge from child node
 				NetworkEdge grandChildEdge = iParentEdge.childNode.getChildEdges().get(0);
@@ -153,8 +151,10 @@ public class SubNetworkSlide_old extends DivertSegmentOperator {
 //	    		System.out.println(network.getExtendedNewick());
 
 				
-				if (reconnectSegmentTrees(treeChildNodeList, otherParentEdge, iParentSegs))
+				if (reconnectSegmentTrees(treeChildNodeList, otherParentEdge, iParentSegs)) {
 					return Double.NEGATIVE_INFINITY;
+				}
+				
 
 				
 				uncle.removeChildEdge(otherParentEdge);
@@ -194,22 +194,31 @@ public class SubNetworkSlide_old extends DivertSegmentOperator {
 
 			}
 
+			double logReverseDeltaProb;
+			if (useEdgeLengthInput.get())
+				logReverseDeltaProb = getLogDeltaProb(delta, iEdge.getLength());
+			else
+		    	logReverseDeltaProb = getLogDeltaProb(delta, 1.0);
+		    
+		    // Delta probabilities cancel out if using same edge length
+		    logHR += logReverseDeltaProb - logForwardDeltaProb; // This equals 0 for symmetric case
+
 
 			Map<NetworkEdge, Double> reverseTargetEdges = new HashMap<>();
-            reverseTargetEdges.putAll(getTargetEdgesUp(getSpouseEdge(iParentEdge), delta, maxHeight, minHeight));
-            reverseTargetEdges.putAll(getTargetEdgesDown(jEdge, delta, maxHeight, minHeight));
+			List<NetworkEdge> reverseVisited = new ArrayList<>();
+            getTargetEdgesUp(getSpouseEdge(iParentEdge), delta, maxHeight, minHeight, reverseTargetEdges, reverseVisited);
+            getTargetEdgesDown(jEdge, delta, maxHeight, minHeight, reverseTargetEdges, reverseVisited);
                   
             
 			logHR += Math.log(1.0/reverseTargetEdges.size());  
-			
 
         }else{ // parent is not a reassortment event
     		// calculate the max height of the new child
     		double maxHeight = Double.POSITIVE_INFINITY;
     		double minHeight = iChild.getHeight();
-        	targetEdges.putAll(getTargetEdgesUp(iParent.getParentEdges().get(0), delta, maxHeight, minHeight));
+        	getTargetEdgesUp(iParent.getParentEdges().get(0), delta, maxHeight, minHeight, targetEdges, visited);
         	// get the other child edge that is not iEdge
-        	targetEdges.putAll(getTargetEdgesDown(getSisterEdge(iEdge), delta, maxHeight, minHeight));
+        	getTargetEdgesDown(getSisterEdge(iEdge), delta, maxHeight, minHeight, targetEdges, visited);
         	
         	logHR -= Math.log(1.0/targetEdges.size());
           				        	
@@ -285,117 +294,93 @@ public class SubNetworkSlide_old extends DivertSegmentOperator {
 			
 			
 			Map<NetworkEdge, Double> reverseTargetEdges = new HashMap<>();
-			reverseTargetEdges.putAll(getTargetEdgesUp(iEdge.parentNode.getParentEdges().get(0), delta, maxHeight, minHeight));
-			reverseTargetEdges.putAll(getTargetEdgesDown(getSisterEdge(iEdge), delta, maxHeight, minHeight));  
+			List<NetworkEdge> reverseVisited = new ArrayList<>();
+			getTargetEdgesUp(iEdge.parentNode.getParentEdges().get(0), delta, maxHeight, minHeight, reverseTargetEdges, reverseVisited);
+			getTargetEdgesDown(getSisterEdge(iEdge), delta, maxHeight, minHeight, reverseTargetEdges, reverseVisited);  
 			
 			
 			logHR += Math.log(1.0/reverseTargetEdges.size());  
 			
         }
         
-        		
-	    
-	    
-		if (!randomlySampleAttachmentEdgeInput.get()) {
-			sumEdgeLengths += iEdge.getLength();
-
-			logHR += Math.log(iEdge.getLength()/sumEdgeLengths);
-		}
-
-	    
-//	    // for each coalescent event, check that the parent edge is segments that is the union of the child edges
-//	    for (NetworkNode n : network.getInternalNodes()) {
-//	    	if (n.isCoalescence()) {
-//	    		BitSet child1 = (BitSet) n.getChildEdges().get(0).hasSegments.clone();
-//	    		child1.or(n.getChildEdges().get(1).hasSegments);
-//	    		// check that they are the same
-//				if (!child1.equals(n.getParentEdges().get(0).hasSegments)) {
-//					System.out.println("Error: parent edge segments do not match child edges: "
-//							+ n.getParentEdges().get(0).hasSegments + " " + child1);
-//					System.exit(0);
-//				}	    		
-//	    	}else if (n.isReassortment()) {
-//	    		BitSet parent1 = (BitSet) n.getParentEdges().get(0).hasSegments.clone();
-//	    		parent1.or(n.getParentEdges().get(1).hasSegments);
-//	    		// check that they are the same
-//				if (!parent1.equals(n.getChildEdges().get(0).hasSegments)) {
-//					System.out.println("Error: child edge segments do not match parent edges: "
-//							+ n.getChildEdges().get(0).hasSegments + " " + parent1);
-//					System.exit(0);
-//				}
-//	    	}
-//	    }
-
+//        System.out.println(network);
+//        System.out.println("logHR: " + logHR);
 		return logHR;
 	}
 	
 	 
-    private Map<NetworkEdge, Double> getTargetEdgesUp(NetworkEdge edge, double delta, double maxHeight, double minHeight) {
+    private void getTargetEdgesUp(NetworkEdge edge, double delta, double maxHeight, double minHeight, Map<NetworkEdge, Double> targetEdges, List<NetworkEdge> visited) {
     	// initalize map
-        Map<NetworkEdge, Double> targetEdges = new HashMap<>();
-        
+      
   		if (edge.isRootEdge()) {
 			double newHeight = edge.childNode.getHeight() + delta;
 			if (newHeight > maxHeight)
-				return targetEdges; // no valid targets
+				return; // no valid targets
 
 			targetEdges.put(edge, newHeight);			
-			return targetEdges;
+			return;
 		}        
+  		
+  		// check if targetEdges contains edge already
+  		if (visited.contains(edge))
+  			return;
+  		visited.add(edge);
 		
         // get the difference between the current height and the new height
         delta -= edge.getLength();
 		if (delta <= 0.0) {
 			double newHeight = edge.childNode.getHeight() + delta + edge.getLength();
 			if (newHeight > maxHeight)
-				return targetEdges; // no valid targets
+				return; // no valid targets
 			targetEdges.put(edge, newHeight);			
-			return targetEdges; 
+			return; 
 		} else {
 			// proceed to the next event
 			if (edge.parentNode.isReassortment()) {
 				// if reassortment, follow both parents
-				targetEdges.putAll(getTargetEdgesUp(edge.parentNode.getParentEdges().get(0), delta, maxHeight, minHeight));
-				targetEdges.putAll(getTargetEdgesUp(edge.parentNode.getParentEdges().get(1), delta, maxHeight, minHeight));				
+				getTargetEdgesUp(edge.parentNode.getParentEdges().get(0), delta, maxHeight, minHeight, targetEdges, visited);
+				getTargetEdgesUp(edge.parentNode.getParentEdges().get(1), delta, maxHeight, minHeight, targetEdges, visited);				
 			} else {
 				// else it is a coalescent event
-				targetEdges.putAll(getTargetEdgesUp(edge.parentNode.getParentEdges().get(0), delta, maxHeight, minHeight));
+				getTargetEdgesUp(edge.parentNode.getParentEdges().get(0), delta, maxHeight, minHeight, targetEdges, visited);
 //				targetEdges.putAll(getTargetEdgesDown(getSisterEdge(edge), delta, maxHeight, minHeight));
 			}
 		}
-		return targetEdges;
+		return;
 	}
 
 	
-    private Map<NetworkEdge, Double> getTargetEdgesDown(NetworkEdge edge, double delta, double maxHeight, double minHeight) {
-        Map<NetworkEdge, Double> targetEdges = new HashMap<>();
-        
-        
+    private void getTargetEdgesDown(NetworkEdge edge, double delta, double maxHeight, double minHeight, Map<NetworkEdge, Double> targetEdges, List<NetworkEdge> visited) {
         // get the difference between the current height and the new height
         delta -= edge.getLength();
+        // check if targetEdges contains edge already
+        if (visited.contains(edge))
+        	return;
+        
+        visited.add(edge);
         
         if (delta <= 0.0) {
         	double newHeight = edge.parentNode.getHeight() - delta - edge.getLength();
             if (newHeight < minHeight)
-            	return targetEdges; // no valid targets
+            	return; // no valid targets
             
 			targetEdges.put(edge, edge.parentNode.getHeight() - (delta + edge.getLength()));
-			return targetEdges; 
+			return; 
 		} else {
 			// proceed to the next event
 			if (edge.childNode.isLeaf()) {
-				return targetEdges; // no valid targets
+				return; // no valid targets
 			}else if (edge.childNode.isReassortment()) {
 				// if reassortment, follow the other parent up and the child down
 //				targetEdges.putAll(getTargetEdgesUp(getSpouseEdge(edge), delta, maxHeight, minHeight));
-				targetEdges.putAll(getTargetEdgesDown(edge.childNode.getChildEdges().get(0), delta, maxHeight, minHeight));
+				getTargetEdgesDown(edge.childNode.getChildEdges().get(0), delta, maxHeight, minHeight, targetEdges, visited);
 			} else {
 				// if coalescent event, follow both children down
-				targetEdges.putAll(getTargetEdgesDown(edge.childNode.getChildEdges().get(0), delta, maxHeight, minHeight));
-				targetEdges.putAll(getTargetEdgesDown(edge.childNode.getChildEdges().get(1), delta, maxHeight, minHeight));			
+				getTargetEdgesDown(edge.childNode.getChildEdges().get(0), delta, maxHeight, minHeight, targetEdges, visited);
+				getTargetEdgesDown(edge.childNode.getChildEdges().get(1), delta, maxHeight, minHeight, targetEdges, visited);			
 			}
 		}
-        return targetEdges;
+        return;
 	}
 
 //	public double checkAncestralSegments(NetworkEdge edge) {
@@ -553,6 +538,32 @@ public class SubNetworkSlide_old extends DivertSegmentOperator {
         return true;
     }
     
+    private double getDelta(double edgeLength) {
+        double effectiveSize = size * edgeLength;
+        
+        if (!gaussianInput.get()) {
+            return (Randomizer.nextDouble() * effectiveSize) - (effectiveSize / 2.0);
+        } else {
+            return Randomizer.nextGaussian() * effectiveSize;
+        }
+    }
+
+    private double getLogDeltaProb(double delta, double edgeLength) {
+        double effectiveSize = size * edgeLength;
+        
+        if (!gaussianInput.get()) {
+            if (Math.abs(delta) <= effectiveSize / 2.0) {
+                return -Math.log(effectiveSize);
+            } else {
+                return Double.NEGATIVE_INFINITY;
+            }
+        } else {
+            double variance = effectiveSize * effectiveSize;
+            return -0.5 * Math.log(2 * Math.PI * variance) - (delta * delta) / (2 * variance);
+        }
+    }
+
+    
     /**
      * automatic parameter tuning *
      */
@@ -560,6 +571,7 @@ public class SubNetworkSlide_old extends DivertSegmentOperator {
     public void optimize(final double logAlpha) {
         if (optimiseInput.get()) {
             double delta = calcDelta(logAlpha);
+
             delta += Math.log(size);
             final double f = Math.exp(delta);
             if( limit > 0 ) {
@@ -574,6 +586,8 @@ public class SubNetworkSlide_old extends DivertSegmentOperator {
                size = f;
             }
         }
+
+
     }
 
     @Override

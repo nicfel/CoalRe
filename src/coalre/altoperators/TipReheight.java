@@ -1,4 +1,6 @@
-package coalre.operators;
+package coalre.altoperators;
+
+import coalre.operators.NetworkOperator;
 
 import beast.base.core.Description;
 import beast.base.core.Input;
