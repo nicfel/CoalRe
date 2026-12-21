@@ -13,9 +13,15 @@ import coalre.network.NetworkNode;
 
 import java.io.FileNotFoundException;
 import java.io.PrintStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.PriorityQueue;
+import java.util.Set;
 
 public class SIRwithReassortment extends Network implements Loggable {
     public Input<Double> transmissionRateInput = new Input<>("transmissionRate", "transmission rate", Input.Validate.REQUIRED);
@@ -46,6 +52,46 @@ public class SIRwithReassortment extends Network implements Loggable {
 
     public Input<Integer> minSamplesInput = new Input<>("minSamples",
             "Minimum number of samples in the tree, otherwise, simulation is repeated.", 0);
+    // ---- optional distance-dependent reassortment -------------------------------------
+    // Off unless distanceScale is given, in which case the probability that a co-infection
+    // produces a reassortant decays with the divergence between the two co-infecting lineages.
+
+    public Input<Double> distanceScaleInput = new Input<>("distanceScale",
+            "Scale d0 of the distance kernel, in the time units of the simulation. If left "
+                    + "unset, reassortment does not depend on distance and every co-infection "
+                    + "assorts segments at random, as before.", Double.NaN);
+
+    public Input<String> kernelInput = new Input<>("kernel",
+            "Shape of the distance kernel. One of: exponential (p0*exp(-d/d0)), "
+                    + "linear (p0*(1-d/d0), reaching zero at d0), step (p0 if d<=d0, 0 "
+                    + "otherwise), power (p0*(1+d/d0)^-shape).", "exponential");
+
+    public Input<Double> shapeInput = new Input<>("shape",
+            "Exponent of the power kernel. Ignored by the other kernels.", 1.0);
+
+    public Input<Double> maxDivergenceInput = new Input<>("maxDivergence",
+            "Ancestries are searched for a common ancestor only this far back. Pairs whose "
+                    + "common ancestor is older are treated as infinitely diverged. "
+                    + "Defaults to 20*d0.", Double.NaN);
+
+    public Input<Boolean> superinfectionExclusionInput = new Input<>("superinfectionExclusion",
+            "What happens when a co-infection does not produce a reassortant. If false "
+                    + "(default) the whole genome descends from one of the two co-infecting "
+                    + "parents chosen at random. If true the resident lineage always wins, so "
+                    + "a non-reassorting co-infection leaves no trace in the genealogy.", false);
+
+    public Input<Boolean> reportInput = new Input<>("report",
+            "Print a summary of how many co-infections produced a reassortant.", false);
+
+    private boolean distanceDependent = false;
+    private String kernel;
+    private double d0, shape, maxDivergence, p0;
+
+    private int nCoinfections = 0;
+    private int nReassortments = 0;
+    private double summedDistance = 0.0;
+    private int nFiniteDistances = 0;
+
     int nSegments;
 
     int states;
@@ -57,6 +103,8 @@ public class SIRwithReassortment extends Network implements Loggable {
 
     @Override
     public void initAndValidate(){
+
+        initDistanceKernel();
 
         List<String> IDs = new ArrayList<>();
         if (segmentTreesInput.get().isEmpty()) {
@@ -74,6 +122,7 @@ public class SIRwithReassortment extends Network implements Loggable {
         }
 
         simulateNetwork();
+        reportDistanceSummary();
         // Create the taxon sets from the sampled individuals
         List<Taxon> taxonList = new ArrayList<>();
         for (NetworkNode leaf : getLeafNodes()) {
@@ -239,10 +288,6 @@ public class SIRwithReassortment extends Network implements Loggable {
                     sirEvents.add(new SIREvents(2, time + nextEventTime));
                 } else {
                     System.out.println(transmissionRate + recoveryRate);
-                    System.out.println(transmissionRate + " " + recoveryRate + " " + waningRate);
-                    System.out.println(I);
-                    System.out.println((S + I) );
-                    System.exit(0);
                     // waning immunity event
                     // update the population counts
                     R--;
@@ -357,18 +402,11 @@ public class SIRwithReassortment extends Network implements Loggable {
 //                    System.out.println("co-infection event");
                     // get the corresponding edge
                     NetworkEdge edge = activeEdges.get(nextActiveIndex);
-                    // pick randomly which segments go left and which go right
+                    // decide which segments are inherited from which of the two parents
                     BitSet segmentsLeft = new BitSet(nSegments);
                     BitSet segmentsRight = new BitSet(nSegments);
-                    for (int i=0;i<nSegments;i++){
-                        if (edge.hasSegments.get(i)){
-                            if (Randomizer.nextBoolean()){
-                                segmentsLeft.set(i);
-                            }else{
-                                segmentsRight.set(i);
-                            }
-                        }
-                    }
+                    assortSegments(activeIndividuals.get(nextActiveIndex), edge,
+                            segmentsLeft, segmentsRight);
                     // check if the two segments have cardinality > 0
                     if (segmentsLeft.cardinality()>0 && segmentsRight.cardinality()>0){
                         // compute the average observation probability
@@ -471,6 +509,167 @@ public class SIRwithReassortment extends Network implements Loggable {
         System.out.println(this);
     }
 
+
+    /**
+     * Decide which segments of a co-infected lineage are inherited from which of its two
+     * parents. Segments placed in segmentsLeft are inherited from parent 0, those in
+     * segmentsRight from parent 1.
+     *
+     * This base class assorts every segment independently with probability 0.5, so every
+     * co-infection of a lineage carrying more than one segment is a reassortment.
+     * Subclasses may override this to let the outcome depend on the two parents; putting
+     * all segments on one side means no reassortment took place.
+     */
+    protected void assortSegments(Individual coInfected, NetworkEdge edge,
+                                  BitSet segmentsLeft, BitSet segmentsRight) {
+
+        if (!distanceDependent) {
+            assortAtRandom(edge, segmentsLeft, segmentsRight);
+            return;
+        }
+
+        double d = divergence(coInfected.getParents().get(0), coInfected.getParents().get(1));
+
+        nCoinfections++;
+        if (!Double.isInfinite(d)) {
+            summedDistance += d;
+            nFiniteDistances++;
+        }
+
+        if (Randomizer.nextDouble() < reassortmentProbability(d)) {
+            nReassortments++;
+            assortAtRandom(edge, segmentsLeft, segmentsRight);
+        } else {
+            // No reassortment: the whole genome descends from one of the two parents. The
+            // caller treats an empty side as an unobserved event and follows the other parent.
+            if (superinfectionExclusionInput.get() || Randomizer.nextBoolean())
+                segmentsLeft.or(edge.hasSegments);
+            else
+                segmentsRight.or(edge.hasSegments);
+        }
+    }
+
+    /** Each segment goes to either parent with probability one half. */
+    protected void assortAtRandom(NetworkEdge edge, BitSet segmentsLeft, BitSet segmentsRight) {
+        for (int i = 0; i < nSegments; i++) {
+            if (edge.hasSegments.get(i)) {
+                if (Randomizer.nextBoolean())
+                    segmentsLeft.set(i);
+                else
+                    segmentsRight.set(i);
+            }
+        }
+    }
+
+    protected void initDistanceKernel() {
+        distanceDependent = !Double.isNaN(distanceScaleInput.get());
+        if (!distanceDependent)
+            return;
+
+        kernel = kernelInput.get().toLowerCase();
+        if (!kernel.equals("exponential") && !kernel.equals("linear")
+                && !kernel.equals("step") && !kernel.equals("power"))
+            throw new IllegalArgumentException("Unknown kernel '" + kernelInput.get()
+                    + "'. Use exponential, linear, step or power.");
+
+        d0 = distanceScaleInput.get();
+        if (!(d0 > 0.0))
+            throw new IllegalArgumentException("distanceScale must be strictly positive.");
+
+        shape = shapeInput.get();
+        p0 = reassortmenProbabilityInput.get();
+        if (p0 < 0.0 || p0 > 1.0)
+            throw new IllegalArgumentException("reassortmenProbability must lie in [0,1]; with "
+                    + "distanceScale set it is the reassortment probability between identical "
+                    + "lineages.");
+
+        maxDivergence = maxDivergenceInput.get();
+        if (Double.isNaN(maxDivergence))
+            maxDivergence = 20.0 * d0;
+    }
+
+    protected void reportDistanceSummary() {
+        if (!distanceDependent || !reportInput.get())
+            return;
+        System.out.println("Co-infections traversed:       " + nCoinfections);
+        System.out.println("Of which reassorted:           " + nReassortments
+                + (nCoinfections > 0
+                    ? String.format(" (%.1f%%)", 100.0 * nReassortments / nCoinfections) : ""));
+        System.out.println("Mean divergence of co-infecting pairs: "
+                + (nFiniteDistances > 0
+                    ? String.format("%.4g", summedDistance / nFiniteDistances) : "n/a")
+                + " (" + (nCoinfections - nFiniteDistances) + " pairs beyond maxDivergence)");
+    }
+
+    /**
+     * Probability that a co-infection between two lineages d apart produces a reassortant.
+     * At d = 0 this is the reassortmenProbability input.
+     */
+    protected double reassortmentProbability(double d) {
+        if (Double.isInfinite(d))
+            return 0.0;
+
+        switch (kernel) {
+            case "linear":
+                return d >= d0 ? 0.0 : p0 * (1.0 - d / d0);
+            case "step":
+                return d <= d0 ? p0 : 0.0;
+            case "power":
+                return p0 * Math.pow(1.0 + d / d0, -shape);
+            default:
+                return p0 * Math.exp(-d / d0);
+        }
+    }
+
+    /**
+     * Patristic distance between two lineages in the transmission genealogy: the time since
+     * their most recent common ancestor, counted along both lineages. Co-infection makes the
+     * genealogy a DAG, so every parent is followed and the most recent shared ancestor wins.
+     * The search stops at maxDivergence; pairs with no common ancestor inside that window
+     * return positive infinity.
+     */
+    protected double divergence(Individual a, Individual b) {
+        if (a == b)
+            return 0.0;
+
+        double horizon = Math.max(a.getTime(), b.getTime()) - 0.5 * maxDivergence;
+
+        Set<Individual> ancestorsOfA = new HashSet<>();
+        Deque<Individual> stack = new ArrayDeque<>();
+        stack.push(a);
+        while (!stack.isEmpty()) {
+            Individual x = stack.pop();
+            if (!ancestorsOfA.add(x))
+                continue;
+            for (Individual parent : x.getParents())
+                if (parent.getTime() >= horizon)
+                    stack.push(parent);
+        }
+
+        PriorityQueue<Individual> queue =
+                new PriorityQueue<>(Comparator.comparingDouble(Individual::getTime).reversed());
+        Set<Individual> seen = new HashSet<>();
+        queue.add(b);
+        seen.add(b);
+        while (!queue.isEmpty()) {
+            Individual x = queue.poll();
+            if (ancestorsOfA.contains(x))
+                return (a.getTime() - x.getTime()) + (b.getTime() - x.getTime());
+            for (Individual parent : x.getParents())
+                if (parent.getTime() >= horizon && seen.add(parent))
+                    queue.add(parent);
+        }
+
+        return Double.POSITIVE_INFINITY;
+    }
+
+    public int getCoinfectionCount() {
+        return nCoinfections;
+    }
+
+    public int getReassortmentCount() {
+        return nReassortments;
+    }
 
     protected class Individual{
         List<Individual> parent;

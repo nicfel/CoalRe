@@ -258,10 +258,6 @@ public class SuperspreadingSIRwithReassortment extends SIRwithReassortment imple
                     sirEvents.add(new SIREvents(2, time + nextEventTime));
                 } else {
                     System.out.println(transmissionRate + recoveryRate);
-                    System.out.println(transmissionRate + " " + recoveryRate + " " + waningRate);
-                    System.out.println(I);
-                    System.out.println((S + I) );
-                    System.exit(0);
                     // waning immunity event
                     // update the population counts
                     R--;

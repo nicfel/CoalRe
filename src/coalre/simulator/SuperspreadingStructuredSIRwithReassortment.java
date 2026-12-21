@@ -232,16 +232,20 @@ public class SuperspreadingStructuredSIRwithReassortment extends Network impleme
 //                    System.out.println("m");
                     individualNr = migrate(activeIndividuals, migrationRate, time, nextEventTime, individualNr);
                 } else {
-                    System.out.println(transmissionRate + recoveryRate);
-                    System.out.println(transmissionRate + " " + recoveryRate + " " + waningRate);
-                    System.out.println(I);
-//                    System.out.println((S + I) );
-//                    System.exit(0);
-                    // waning immunity event
-                    // update the population counts
-//                    R--;
-//                    S++;
-//                    structuredSirEvents.add(new SIREvents(3, time + nextEventTime));
+                    // waning immunity event: pick the deme in proportion to its share
+                    // of the total waning rate, then move one individual from R to S
+                    double uWaning = Randomizer.nextDouble() * waningRate;
+                    double cumulativeWaning = 0.0;
+                    for (int i = 0; i < states; i++) {
+                        cumulativeWaning += R[i] * waningImmunityRateInput.get().getValue(i);
+                        if (uWaning < cumulativeWaning && R[i] > 0) {
+                            R[i]--;
+                            S[i]++;
+                            structuredSirEvents.add(
+                                    new StructuredSIREvents(3, time + nextEventTime, i));
+                            break;
+                        }
+                    }
                 }
                 time += nextEventTime;
                 // log every 1000th iteration
